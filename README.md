@@ -8,13 +8,14 @@ hat and a long white beard who chats with you entirely on your own phone.
 A first on-device test, made for a Samsung A53.
 
 - You type, and Laf answers from a small language model running in the browser
-  ([wllama](https://github.com/ngxson/wllama) with SmolLM2).
+  ([wllama](https://github.com/ngxson/wllama) with Qwen3 1.7B, Apache 2.0, about 1.1 GB).
 - Laf's face changes with the mood of the chat, and the phone's own voice reads
   his replies aloud.
 - A speed readout shows wake time, the wait before the first word, and tokens
   per second.
-- Two optional bigger brains, each about 1.1 GB: Qwen3 1.7B (the better one,
-  Apache 2.0) and SmolLM2 1.7B. Both are slower than the small brain.
+- Qwen3 1.7B is the same model the Echo narrator uses, so it downloads once
+  for both. The old small brain (SmolLM2 360M, 270 MB) is still in the list as
+  a faster, simpler fallback.
 
 ### Speed
 

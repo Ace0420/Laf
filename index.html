@@ -214,9 +214,8 @@
 <div id="controls">
   <button id="wake">Wake Laf</button>
   <select id="modelPick" aria-label="Which brain">
-    <option value="small">Small brain: SmolLM2 360M (the narrator's)</option>
-    <option value="qwen">Bigger brain: Qwen3 1.7B (about 1.1 GB download)</option>
-    <option value="big">Bigger brain: SmolLM2 1.7B (about 1 GB download)</option>
+    <option value="qwen" selected>Brain: Qwen3 1.7B (the narrator's, about 1.1 GB)</option>
+    <option value="small">Old small brain: SmolLM2 360M (270 MB, faster but simpler)</option>
   </select>
   <button id="voice" class="secondary" aria-pressed="true">Voice: on</button>
   <button id="forget" class="secondary">Forget chat</button>
@@ -234,13 +233,12 @@
 
   // ------------------------------------------------------------
   // SECTION 1: SETTINGS
-  // The small brain is the same file the Echo narrator uses, so
-  // the phone already has it.
+  // Qwen3 1.7B is the same file the Echo narrator uses, so it
+  // downloads once for both.
   // ------------------------------------------------------------
   var WLLAMA_BASE = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/';
   var MODELS = {
     small: { repo: 'unsloth/SmolLM2-360M-Instruct-GGUF', file: 'SmolLM2-360M-Instruct-Q4_K_M.gguf', name: 'SmolLM2 360M', approxMB: 270 },
-    big:   { repo: 'unsloth/SmolLM2-1.7B-Instruct-GGUF', file: 'SmolLM2-1.7B-Instruct-Q4_K_M.gguf', name: 'SmolLM2 1.7B', approxMB: 1060 },
     // Qwen3 can "think out loud" before answering. noThink skips that, so
     // he answers straight away like the others.
     qwen:  { repo: 'unsloth/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf', name: 'Qwen3 1.7B', approxMB: 1060, noThink: true }
@@ -474,6 +472,15 @@
     return '';
   }
 
+  // True if this phone already has the model, from Laf or from the Echo
+  // narrator (they share the file and these notes).
+  function alreadyDownloaded(model) {
+    try {
+      return localStorage.getItem('echoNarrator_model') === model.file ||
+             localStorage.getItem('laf_model_' + model.file) === 'yes';
+    } catch (e) { return false; }
+  }
+
   function mb(bytes) { return Math.round(bytes / 1048576) + ' MB'; }
 
   function describeCache(engine) {
@@ -493,7 +500,7 @@
 
     laf.modelKey = ui.modelPick.value;
     var model = MODELS[laf.modelKey];
-    if (laf.modelKey !== 'small' && !window.confirm('The bigger brain (' + model.name + ') is a one time download of about 1.1 GB, and it uses about 1.5 GB of memory while awake. Answers will be slower than the small brain. Wifi is best. Go ahead?')) return;
+    if (model.approxMB > 500 && !alreadyDownloaded(model) && !window.confirm(model.name + ' is a one time download of about 1.1 GB, and it uses about 1.5 GB of memory while awake. The Echo narrator uses the same file, so it downloads once for both. Wifi is best. Go ahead?')) return;
 
     laf.state = 'loading';
     ui.wake.disabled = true; ui.modelPick.disabled = true; ui.sleep.disabled = false;
@@ -543,6 +550,7 @@
     }).then(function () {
       if (laf.state !== 'loading') { release(); return; }
       laf.stats.loadSeconds = (performance.now() - started) / 1000;
+      try { localStorage.setItem('laf_model_' + model.file, 'yes'); } catch (e) {}
       try { laf.stats.threads = laf.engine.getNumThreads(); laf.stats.multi = laf.engine.isMultithread(); } catch (e) {}
       showStats();
       // Warm-up: Laf reads his instructions once now, so your first
