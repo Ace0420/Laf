@@ -32,6 +32,17 @@ Nothing you type leaves the phone. The chat lives only in the open tab and is
 gone when you close it. The only downloads are the wllama engine (jsDelivr)
 and, if the phone does not already have it, the model file (Hugging Face, once).
 
+### Showing Laf a file
+
+Tap **Show Laf a file** and pick a text file (notes, .txt, .md, .csv, .json,
+.html and similar, up to 2 MB). The phone's own picker opens, and the file is
+read right in the page; nothing is uploaded. Laf has a small memory, so the
+file is cut into short parts and he is shown the part that best matches what
+you ask. Tap **Put the file away** when done. Laf only sees a file you pick,
+and only while the tab is open.
+
+PDFs, Word files and pictures aren't read yet.
+
 ### Not in yet
 
 - Camera (Perception) and speech in. The browser's own speech recognition can

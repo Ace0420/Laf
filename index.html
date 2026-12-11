@@ -106,8 +106,10 @@
   #dots circle:nth-child(3) { animation-delay: 0.4s; }
   @keyframes blink { 0%,100% { opacity: 0.2; } 50% { opacity: 1; } }
   #talkMouth { display: none; }
-  body.state-talking .mouth { display: none; }
-  body.state-talking #talkMouth { display: inline; animation: talk 0.28s ease-in-out infinite alternate; transform-origin: 100px 166px; }
+  /* The mouth moves only while the phone's voice is actually sounding. */
+  body.voice-sounding .mouth { display: none; }
+  body.voice-sounding #talkMouth { display: inline; animation: talk 0.28s ease-in-out infinite alternate; transform-origin: 100px 166px; }
+  #fileInput { display: none; }
   @keyframes talk { from { transform: scaleY(0.3); } to { transform: scaleY(1.1); } }
 
   #status { padding: 6px 14px; font-size: 0.9rem; color: #c9d6f2; min-height: 1.6em; }
@@ -216,6 +218,8 @@
   <button id="forget" class="secondary">Forget chat</button>
   <button id="sleep" class="secondary" disabled>Put Laf to sleep</button>
   <button id="models" class="secondary">Saved models</button>
+  <button id="fileBtn" class="secondary">Show Laf a file</button>
+  <input id="fileInput" type="file" accept=".txt,.md,.csv,.json,.html,.htm,.xml,.log,.js,.css,.srt,.vtt,text/*">
 </div>
 
 <div id="stats"></div>
@@ -263,7 +267,7 @@
   var ui = {
     status: el('status'), log: el('log'), text: el('text'), send: el('send'),
     wake: el('wake'), modelPick: el('modelPick'), voice: el('voice'),
-    forget: el('forget'), sleep: el('sleep'), models: el('models'), stats: el('stats'), clip: el('clip')
+    forget: el('forget'), sleep: el('sleep'), models: el('models'), fileBtn: el('fileBtn'), fileInput: el('fileInput'), stats: el('stats'), clip: el('clip')
   };
 
   var laf = {
@@ -273,6 +277,7 @@
     history: [],            // [{role, content}] in this tab only, never saved
     voiceOn: true,
     clips: {},              // mood or state name -> file, from clips/clips.json
+    file: null,             // { name, chunks } a file you showed Laf, in this tab only
     stats: { loadSeconds: null, warmSeconds: null, firstWordSeconds: null, firstSpokenSeconds: null, tokensPerSecond: null, replies: 0, threads: null, multi: null, cached: '' }
   };
 
@@ -293,6 +298,19 @@
   var MOODS = ['idle', 'happy', 'curious', 'confused', 'sad', 'surprised'];
   var currentMood = 'idle';
   var currentState = 'idle';
+  var mouthMoving = false;
+
+  function setMouth(moving) {
+    if (mouthMoving === moving) return;
+    mouthMoving = moving;
+    document.body.classList.toggle('voice-sounding', moving);
+  }
+
+  // Belt and braces: some phones are late with the voice's start and end
+  // signals, so check a few times a second whether it is really sounding.
+  setInterval(function () {
+    if (mouthMoving && window.speechSynthesis && !window.speechSynthesis.speaking) setMouth(false);
+  }, 250);
 
   function showClipFor(name) {
     var file = laf.clips[name];
@@ -309,9 +327,10 @@
 
   function refreshFace() {
     var cls = document.body.className.split(/\s+/).filter(function (c) {
-      return c && c.indexOf('mood-') !== 0 && c.indexOf('state-') !== 0;
+      return c && c.indexOf('mood-') !== 0 && c.indexOf('state-') !== 0 && c !== 'voice-sounding';
     });
     cls.push('mood-' + currentMood, 'state-' + currentState);
+    if (mouthMoving) cls.push('voice-sounding');
     document.body.className = cls.join(' ');
     // A clip for "talking-happy" beats "talking", which beats "happy".
     var tries = [currentState + '-' + currentMood, currentState, currentMood, 'idle'];
@@ -365,6 +384,7 @@
     speechQueue = [];
     speaking = false;
     afterSpeech = null;
+    setMouth(false);
     try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
   }
 
@@ -390,7 +410,8 @@
     if (v) u.voice = v;
     u.rate = 1.0; u.pitch = 0.9;
     var finished = false;
-    var finish = function () { if (finished) return; finished = true; nextSentence(); };
+    var finish = function () { if (finished) return; finished = true; setMouth(false); nextSentence(); };
+    u.onstart = function () { if (!finished) setMouth(true); };
     u.onend = finish; u.onerror = finish;
     // Some phones never fire onend; give up waiting after a while.
     setTimeout(finish, 1500 + text.length * 90);
@@ -534,7 +555,14 @@
       msgs.push({ role: 'assistant', content: ex[1] });
     });
     laf.history.slice(-TURNS_KEPT * 2).forEach(function (m) { msgs.push(m); });
-    msgs.push({ role: 'user', content: userText });
+    var part = laf.file ? bestPart(userText) : '';
+    if (part) {
+      // The file goes in your message, not in Laf's instructions, so the
+      // instructions he already read while waking stay reusable.
+      msgs.push({ role: 'user', content: 'Here is part of my file "' + laf.file.name + '":\n' + part + '\n\nUsing that, ' + userText });
+    } else {
+      msgs.push({ role: 'user', content: userText });
+    }
     return msgs;
   }
 
@@ -677,6 +705,90 @@
   }
 
   // ------------------------------------------------------------
+  // SECTION 6A: SHOWING LAF A FILE
+  // You pick a file with the phone's own file picker. It is read right
+  // here in the page and never sent anywhere. Laf has a small memory, so
+  // the file is cut into short parts and he is shown the part that best
+  // matches what you ask.
+  // ------------------------------------------------------------
+  var PART_SIZE = 1200;           // characters per part, about 300 words of model memory
+  var MAX_FILE_BYTES = 2 * 1048576;
+
+  function splitIntoParts(text) {
+    var paragraphs = String(text).replace(/\r/g, '').split(/\n\s*\n/);
+    var parts = [], current = '';
+    paragraphs.forEach(function (p) {
+      p = p.trim();
+      if (!p) return;
+      while (p.length > PART_SIZE) {          // a very long paragraph gets cut in pieces
+        if (current) { parts.push(current); current = ''; }
+        var cut = p.lastIndexOf(' ', PART_SIZE);   // cut at a space, not mid-word
+        if (cut < PART_SIZE / 2) cut = PART_SIZE;
+        parts.push(p.slice(0, cut).trim());
+        p = p.slice(cut).trim();
+      }
+      if ((current + '\n\n' + p).length > PART_SIZE && current) { parts.push(current); current = p; }
+      else current = current ? current + '\n\n' + p : p;
+    });
+    if (current) parts.push(current);
+    return parts;
+  }
+
+  function wordsOf(text) {
+    return (String(text).toLowerCase().match(/[a-z0-9']{3,}/g) || []);
+  }
+
+  // Picks the part that shares the most words with your message. With no
+  // match, it uses the first part.
+  function bestPart(question) {
+    var parts = laf.file && laf.file.chunks;
+    if (!parts || !parts.length) return '';
+    var wanted = {};
+    wordsOf(question).forEach(function (w) { wanted[w] = true; });
+    var best = 0, bestScore = -1;
+    parts.forEach(function (part, i) {
+      var score = 0, seen = {};
+      wordsOf(part).forEach(function (w) { if (wanted[w] && !seen[w]) { seen[w] = true; score++; } });
+      if (score > bestScore) { bestScore = score; best = i; }
+    });
+    return parts[best];
+  }
+
+  function pickFile() {
+    if (laf.file) {
+      laf.file = null;
+      ui.fileBtn.textContent = 'Show Laf a file';
+      addMessage('note', 'Laf has put the file away.');
+      return;
+    }
+    ui.fileInput.value = '';
+    ui.fileInput.click();
+  }
+
+  function readPickedFile() {
+    var file = ui.fileInput.files && ui.fileInput.files[0];
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      addMessage('note', file.name + ' is too big for this test. Laf can read text files up to 2 MB.');
+      return;
+    }
+    file.text().then(function (text) {
+      if (/\u0000/.test(text.slice(0, 2000))) {
+        addMessage('note', file.name + ' does not look like a text file. This test reads text files only.');
+        return;
+      }
+      var parts = splitIntoParts(text);
+      if (!parts.length) { addMessage('note', file.name + ' looks empty.'); return; }
+      laf.file = { name: file.name, chunks: parts };
+      ui.fileBtn.textContent = 'Put the file away';
+      addMessage('note', 'Laf is holding ' + file.name + ' (' + parts.length + (parts.length === 1 ? ' part' : ' parts') +
+        '). Ask him about it. The file stays on this phone.');
+    }).catch(function (err) {
+      addMessage('note', 'Could not read ' + file.name + ': ' + String((err && err.message) || err));
+    });
+  }
+
+  // ------------------------------------------------------------
   // SECTION 6B: SAVED MODELS
   // Lists the model files saved on this phone for the ace0420.github.io
   // games, and removes one if you say so. Only model files are touched:
@@ -746,6 +858,8 @@
   ui.send.addEventListener('click', send);
   ui.forget.addEventListener('click', forget);
   ui.models.addEventListener('click', manageModels);
+  ui.fileBtn.addEventListener('click', pickFile);
+  ui.fileInput.addEventListener('change', readPickedFile);
   ui.text.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); send(); } });
   ui.voice.addEventListener('click', function () {
     laf.voiceOn = !laf.voiceOn;
