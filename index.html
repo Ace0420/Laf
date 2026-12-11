@@ -109,6 +109,9 @@
   /* The mouth moves only while the phone's voice is actually sounding. */
   body.voice-sounding .mouth { display: none; }
   body.voice-sounding #talkMouth { display: inline; animation: talk 0.28s ease-in-out infinite alternate; transform-origin: 100px 166px; }
+  /* When the phone's voice reports each word, the mouth opens on each word instead of flapping. */
+  body.voice-sounding.word-sync #talkMouth { animation: none; transform: scaleY(0.25); transition: transform 0.07s; }
+  body.voice-sounding.word-sync.word-open #talkMouth { transform: scaleY(1.1); }
   #fileInput { display: none; }
   @keyframes talk { from { transform: scaleY(0.3); } to { transform: scaleY(1.1); } }
 
@@ -212,6 +215,7 @@
   <button id="wake">Wake Laf</button>
   <select id="modelPick" aria-label="Which brain">
     <option value="small">Small brain: SmolLM2 360M (the narrator's)</option>
+    <option value="qwen">Bigger brain: Qwen3 1.7B (about 1.1 GB download)</option>
     <option value="big">Bigger brain: SmolLM2 1.7B (about 1 GB download)</option>
   </select>
   <button id="voice" class="secondary" aria-pressed="true">Voice: on</button>
@@ -236,12 +240,21 @@
   var WLLAMA_BASE = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/';
   var MODELS = {
     small: { repo: 'unsloth/SmolLM2-360M-Instruct-GGUF', file: 'SmolLM2-360M-Instruct-Q4_K_M.gguf', name: 'SmolLM2 360M', approxMB: 270 },
-    big:   { repo: 'unsloth/SmolLM2-1.7B-Instruct-GGUF', file: 'SmolLM2-1.7B-Instruct-Q4_K_M.gguf', name: 'SmolLM2 1.7B', approxMB: 1060 }
+    big:   { repo: 'unsloth/SmolLM2-1.7B-Instruct-GGUF', file: 'SmolLM2-1.7B-Instruct-Q4_K_M.gguf', name: 'SmolLM2 1.7B', approxMB: 1060 },
+    // Qwen3 can "think out loud" before answering. noThink skips that, so
+    // he answers straight away like the others.
+    qwen:  { repo: 'unsloth/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf', name: 'Qwen3 1.7B', approxMB: 1060, noThink: true }
   };
   var CONTEXT_SIZE = 2048;
   var MAX_TOKENS = 60;
   var MAX_SENTENCES = 2;  // Laf stops thinking once he has said this much
   var TURNS_KEPT = 3;   // how many back-and-forths Laf remembers (in this tab only)
+
+  // Laf speaks his whole answer in one go once he has finished thinking.
+  // Speaking while still thinking made the voice choppy on the A53, because
+  // the thinking uses every core. Add ?early=1 to the address to try the
+  // old way.
+  var SPEAK_WHILE_THINKING = /[?&]early=1/.test(location.search);
 
   // Kept short on purpose: every word here is read by the model before
   // each reply, and on a phone that reading is the slow part.
@@ -304,6 +317,7 @@
     if (mouthMoving === moving) return;
     mouthMoving = moving;
     document.body.classList.toggle('voice-sounding', moving);
+    if (!moving) document.body.classList.remove('word-open');
   }
 
   // Belt and braces: some phones are late with the voice's start and end
@@ -327,7 +341,7 @@
 
   function refreshFace() {
     var cls = document.body.className.split(/\s+/).filter(function (c) {
-      return c && c.indexOf('mood-') !== 0 && c.indexOf('state-') !== 0 && c !== 'voice-sounding';
+      return c && c.indexOf('mood-') !== 0 && c.indexOf('state-') !== 0 && c !== 'voice-sounding' && c !== 'word-open';
     });
     cls.push('mood-' + currentMood, 'state-' + currentState);
     if (mouthMoving) cls.push('voice-sounding');
@@ -377,6 +391,7 @@
 
   // Sentences are spoken one after another as Laf thinks of them.
   var speechQueue = [];
+  var wordTimer = null;
   var speaking = false;
   var afterSpeech = null;
 
@@ -405,17 +420,49 @@
     }
     speaking = true;
     if (!laf.voiceOn || !window.speechSynthesis) { setTimeout(nextSentence, 0); return; }
-    var u = new SpeechSynthesisUtterance(text);
+    var u = new SpeechSynthesisUtterance(forSpeaking(text));
     var v = pickVoice();
     if (v) u.voice = v;
     u.rate = 1.0; u.pitch = 0.9;
     var finished = false;
     var finish = function () { if (finished) return; finished = true; setMouth(false); nextSentence(); };
     u.onstart = function () { if (!finished) setMouth(true); };
+    // If the voice reports each word, open the mouth on each word.
+    u.onboundary = function (ev) {
+      if (finished || (ev && ev.name && ev.name !== 'word')) return;
+      setMouth(true);
+      laf.stats.wordSync = true;
+      document.body.classList.add('word-sync', 'word-open');
+      var len = (ev && ev.charLength) || 4;
+      clearTimeout(wordTimer);
+      wordTimer = setTimeout(function () { document.body.classList.remove('word-open'); }, Math.min(400, 60 + len * 45));
+    };
     u.onend = finish; u.onerror = finish;
     // Some phones never fire onend; give up waiting after a while.
     setTimeout(finish, 1500 + text.length * 90);
     try { window.speechSynthesis.speak(u); } catch (e) { finish(); }
+  }
+
+  // Asks the model for a reply. For Qwen3 the "thinking out loud" part is
+  // filled in as empty, so he goes straight to the answer.
+  function askModel(messages, opts) {
+    var model = MODELS[laf.modelKey] || {};
+    if (!model.noThink) return laf.engine.createChatCompletion(messages, opts);
+    var engine = laf.engine;
+    return engine.formatChat(messages, true).then(function (prompt) {
+      return engine.createCompletion(prompt + '<think>\n\n</think>\n\n', opts);
+    });
+  }
+
+  // Removes any thinking-out-loud text, finished or not.
+  function withoutThinking(text) {
+    return String(text || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/<\/?think>/g, '');
+  }
+
+  // Laf is said like "laugh". The phone's voice can't know that, so his
+  // name is spelled that way for the voice only; the screen still says Laf.
+  function forSpeaking(text) {
+    return String(text || '').replace(/\bLAF\b/gi, 'Laugh');
   }
 
   // ------------------------------------------------------------
@@ -446,7 +493,7 @@
 
     laf.modelKey = ui.modelPick.value;
     var model = MODELS[laf.modelKey];
-    if (laf.modelKey === 'big' && !window.confirm('The bigger brain is a one time download of about 1 GB, and it uses about 1.5 GB of memory while awake. Wifi is best. Go ahead?')) return;
+    if (laf.modelKey !== 'small' && !window.confirm('The bigger brain (' + model.name + ') is a one time download of about 1.1 GB, and it uses about 1.5 GB of memory while awake. Answers will be slower than the small brain. Wifi is best. Go ahead?')) return;
 
     laf.state = 'loading';
     ui.wake.disabled = true; ui.modelPick.disabled = true; ui.sleep.disabled = false;
@@ -502,7 +549,7 @@
       // message does not have to wait for that.
       setStatus('Laf is stretching and reading his notes...');
       var warmStart = performance.now();
-      return laf.engine.createChatCompletion(buildMessages('Hi'), { nPredict: 1, useCache: true })
+      return askModel(buildMessages('Hi'), { nPredict: 1, useCache: true })
         .catch(function () {})
         .then(function () { laf.stats.warmSeconds = (performance.now() - warmStart) / 1000; });
     }).then(function () {
@@ -586,7 +633,7 @@
   // Finished sentences in what Laf has written so far. A sentence counts
   // as finished once a space follows its full stop, or when he is done.
   function finishedSentences(text, isDone) {
-    var t = String(text || '').replace(/[\r\n]+/g, ' ').replace(/[*#_`]/g, '').replace(/^\s*laf\s*:\s*/i, '');
+    var t = withoutThinking(text).replace(/[\r\n]+/g, ' ').replace(/[*#_`]/g, '').replace(/^\s*laf\s*:\s*/i, '');
     var found = t.match(isDone ? /[^.!?]+[.!?]+/g : /[^.!?]+[.!?]+(?=\s)/g) || [];
     return found.map(function (x) { return x.trim(); }).filter(function (x) { return x; });
   }
@@ -616,6 +663,18 @@
 
     function speakNewSentences(isDone) {
       var sentences = finishedSentences(latestText, isDone).slice(0, MAX_SENTENCES);
+      if (!SPEAK_WHILE_THINKING && !isDone) return sentences;   // speak it all at the end
+      if (!SPEAK_WHILE_THINKING) {
+        if (spokenCount === 0 && sentences.length) {
+          firstSpokenAt = performance.now();
+          setMood(guessMood(sentences[0]));
+          setFaceState('talking');
+          setStatus('Laf is talking...');
+          say(sentences.join(' '));
+        }
+        spokenCount = sentences.length;
+        return sentences;
+      }
       while (spokenCount < sentences.length) {
         if (firstSpokenAt === null) {
           firstSpokenAt = performance.now();
@@ -637,7 +696,7 @@
         tokens++;
         if (firstTokenAt === null) firstTokenAt = performance.now();
         latestText = currentText;
-        bubble.textContent = currentText;
+        bubble.textContent = withoutThinking(currentText) || '...';
         ui.log.scrollTop = ui.log.scrollHeight;
         var sentences = speakNewSentences(false);
         // Two sentences said: stop thinking, he has answered.
@@ -656,7 +715,7 @@
       var sentences = speakNewSentences(true);
       var reply = sentences.join(' ');
       if (!reply) {
-        var leftover = String(latestText || '').replace(/^\s*laf\s*:\s*/i, '').trim();
+        var leftover = withoutThinking(latestText).replace(/^\s*laf\s*:\s*/i, '').trim();
         reply = leftover || 'Hmm, my thoughts got tangled in my beard. Could you say that another way?';
         say(reply);
       }
@@ -680,7 +739,7 @@
       });
     }
 
-    laf.engine.createChatCompletion(buildMessages(text), opts).then(finishReply).catch(function (err) {
+    askModel(buildMessages(text), opts).then(finishReply).catch(function (err) {
       if (enough) { finishReply(latestText); return; }   // stopped on purpose after two sentences
       var msg = String((err && err.message) || err);
       bubble.textContent = '(Laf lost his train of thought.)';
@@ -844,6 +903,7 @@
     if (s.firstWordSeconds !== null) lines.push('Wait before first word: ' + s.firstWordSeconds.toFixed(1) + ' s');
     if (s.firstSpokenSeconds !== null) lines.push('Wait before Laf starts talking: ' + s.firstSpokenSeconds.toFixed(1) + ' s');
     if (s.tokensPerSecond !== null) lines.push('Speed: ' + s.tokensPerSecond.toFixed(1) + ' tokens per second');
+    if (s.replies) lines.push('Mouth follows each word: ' + (s.wordSync ? 'yes, the voice reports words' : 'no, this voice does not report words, so the mouth just moves while sound plays'));
     if (s.threads !== null) lines.push('Threads: ' + s.threads + (s.multi ? ' (multi)' : ' (single)'));
     if (navigator.deviceMemory) lines.push('Browser says memory: about ' + navigator.deviceMemory + ' GB');
     if (s.replies) lines.push('Replies so far: ' + s.replies + ' with ' + MODELS[laf.modelKey].name);

@@ -13,7 +13,8 @@ A first on-device test, made for a Samsung A53.
   his replies aloud.
 - A speed readout shows wake time, the wait before the first word, and tokens
   per second.
-- An optional bigger brain, SmolLM2 1.7B (about 1 GB), is there for a speed test.
+- Two optional bigger brains, each about 1.1 GB: Qwen3 1.7B (the better one,
+  Apache 2.0) and SmolLM2 1.7B. Both are slower than the small brain.
 
 ### Speed
 
@@ -21,8 +22,13 @@ A first on-device test, made for a Samsung A53.
   (GitHub Pages cannot send the headers this needs). The first visit reloads
   once. Add `?boost=off` to the address to switch it off.
 - Laf reads his instructions once while waking, so the first message is quick.
-- Laf starts speaking as soon as his first sentence is written, and stops
-  thinking after two sentences.
+- Laf stops thinking after two sentences, then says the whole answer in one
+  go. Speaking while still thinking made the voice choppy, because thinking
+  uses every core. Add `?early=1` to the address to try the old way.
+- His name is spelled "Laugh" for the phone's voice only, so it says it right.
+- If the phone's voice reports each word, the mouth opens on each word.
+  Otherwise it moves only while sound is playing. The numbers under the
+  chat say which one your phone does.
 - Add `?threads=2` (or another number) to the address to try a different
   number of cores.
 
