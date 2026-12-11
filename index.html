@@ -550,7 +550,12 @@
     }).then(function () {
       if (laf.state !== 'loading') { release(); return; }
       laf.stats.loadSeconds = (performance.now() - started) / 1000;
-      try { localStorage.setItem('laf_model_' + model.file, 'yes'); } catch (e) {}
+      try {
+        localStorage.setItem('laf_model_' + model.file, 'yes');
+        // Tell the Echo narrator its model is already here, so the games
+        // don't ask about the download again.
+        if (laf.modelKey === 'qwen') localStorage.setItem('echoNarrator_model', model.file);
+      } catch (e) {}
       try { laf.stats.threads = laf.engine.getNumThreads(); laf.stats.multi = laf.engine.isMultithread(); } catch (e) {}
       showStats();
       // Warm-up: Laf reads his instructions once now, so your first
