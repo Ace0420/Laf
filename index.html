@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Laf test - LAF AI Studios</title>
+<!--
+  ============================================================
+  LAF TEST 1 (first on-device test of the Laf companion)
+  Copyright 2026 Asa Hartz Games - LAF AI Studios
+
+  WHAT THIS TESTS
+  - Text in, a reply from a small language model running on the
+    phone itself, Laf's face changing with the mood, and the reply
+    spoken aloud by the phone's own voice.
+  - How fast the phone is: load time, wait before the first word,
+    and words per second.
+
+  WHAT LEAVES THE PHONE
+  Nothing you type. The only network use is fetching the wllama
+  engine (jsDelivr) and, if it is not already on the phone, the
+  model file (Hugging Face, once, then kept on the phone).
+
+  WHY THE NARRATOR'S MODEL IS ALREADY HERE
+  A browser keeps downloaded files per site. Every GitHub Pages
+  repo of Ace0420 is served from the same site, ace0420.github.io,
+  and the Echo narrator already saved SmolLM2 360M there. So Laf
+  finds it and needs no new download, as long as it is opened in
+  the same browser the Echo games were played in.
+
+  NOT IN THIS TEST YET
+  Camera (Perception) and speech in. The browser's own speech
+  recognition can send audio to a server, so Laf waits for an
+  on-device speech model instead.
+
+  CLIPS
+  Laf's face is a drawn placeholder. Put real clips in the clips
+  folder and list them in clips/clips.json; any mood with a clip
+  plays the clip instead of the drawing. See clips/README.md.
+  ============================================================
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: Arial, sans-serif;
+    background: #0d1220;
+    color: #f2f2f2;
+    display: flex;
+    flex-direction: column;
+    max-width: 640px;
+    margin: 0 auto;
+  }
+  header { padding: 10px 14px 4px; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 1.1rem; }
+  header small { color: #9fb0d0; font-size: 0.8rem; }
+
+  #stage {
+    position: relative;
+    height: 34vh;
+    min-height: 200px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 50% 60%, var(--glow, #1f2b4a) 0%, #0d1220 70%);
+    transition: background 0.6s;
+  }
+  #clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: none; }
+  #laf { height: 92%; overflow: visible; }
+
+  /* moods tint the glow behind Laf */
+  body.mood-idle     { --glow: #1f2b4a; }
+  body.mood-happy    { --glow: #4a3d12; }
+  body.mood-curious  { --glow: #123f4a; }
+  body.mood-confused { --glow: #3a1f4a; }
+  body.mood-sad      { --glow: #1a2540; }
+  body.mood-surprised{ --glow: #4a2412; }
+
+  /* the drawn Laf: which face parts show depends on the mood */
+  .face { display: none; }
+  body.mood-idle .f-idle, body.mood-happy .f-happy, body.mood-curious .f-curious,
+  body.mood-confused .f-confused, body.mood-sad .f-sad, body.mood-surprised .f-surprised { display: inline; }
+
+  #lafBody { transform-origin: 100px 230px; animation: breathe 4s ease-in-out infinite; }
+  @keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.015); } }
+  body.state-listening #lafBody { animation: nod 1.4s ease-in-out infinite; }
+  @keyframes nod { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(3deg) translateY(3px); } }
+  body.state-thinking #hat { transform-origin: 100px 90px; animation: sway 1.6s ease-in-out infinite; }
+  @keyframes sway { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+  body.state-thinking #dots { display: inline; }
+  #dots { display: none; }
+  #dots circle { animation: blink 1.2s infinite; }
+  #dots circle:nth-child(2) { animation-delay: 0.2s; }
+  #dots circle:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes blink { 0%,100% { opacity: 0.2; } 50% { opacity: 1; } }
+  #talkMouth { display: none; }
+  body.state-talking .mouth { display: none; }
+  body.state-talking #talkMouth { display: inline; animation: talk 0.28s ease-in-out infinite alternate; transform-origin: 100px 166px; }
+  @keyframes talk { from { transform: scaleY(0.3); } to { transform: scaleY(1.1); } }
+
+  #status { padding: 6px 14px; font-size: 0.9rem; color: #c9d6f2; min-height: 1.6em; }
+
+  #log {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 6px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .msg { padding: 8px 11px; border-radius: 12px; max-width: 86%; line-height: 1.35; font-size: 1rem; }
+  .you { align-self: flex-end; background: #2b4c8c; }
+  .laf { align-self: flex-start; background: #232a3d; }
+  .note { align-self: center; color: #9fb0d0; font-size: 0.85rem; text-align: center; }
+
+  #inputRow { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid #263150; }
+  #text { flex: 1; font-size: 1rem; padding: 10px; border-radius: 10px; border: 1px solid #3a4870; background: #141a2c; color: #fff; }
+  button { font-size: 0.95rem; padding: 10px 12px; border-radius: 10px; border: none; background: #3a5bb0; color: #fff; }
+  button:disabled { background: #333a4d; color: #8a93a8; }
+  button.secondary { background: #263150; }
+
+  #controls { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 10px; }
+  #controls select { font-size: 0.9rem; padding: 8px; border-radius: 10px; background: #141a2c; color: #fff; border: 1px solid #3a4870; }
+  #stats { padding: 0 14px 10px; font-size: 0.8rem; color: #9fb0d0; white-space: pre-line; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+</style>
+</head>
+<body class="mood-idle">
+
+<header>
+  <h1>Laf test 1</h1>
+  <small>Runs on this phone only</small>
+</header>
+
+<div id="stage" aria-hidden="true">
+  <video id="clip" muted playsinline loop></video>
+  <!-- Placeholder Laf: blue hat, white beard. Swap in real clips later. -->
+  <svg id="laf" viewBox="0 0 200 260">
+    <g id="lafBody">
+      <ellipse cx="100" cy="245" rx="58" ry="12" fill="#000" opacity="0.35"/>
+      <path d="M50 245 Q55 185 100 182 Q145 185 150 245 Z" fill="#b5482e"/>
+      <g id="hat">
+        <path d="M45 118 Q100 -10 158 118 Z" fill="#2f63c9"/>
+        <path d="M45 118 Q100 100 158 118 Q100 132 45 118 Z" fill="#244ea3"/>
+      </g>
+      <ellipse cx="100" cy="140" rx="45" ry="32" fill="#f2c7a5"/>
+      <!-- eyes and brows per mood -->
+      <g class="face f-idle">
+        <circle cx="84" cy="136" r="4" fill="#222"/><circle cx="116" cy="136" r="4" fill="#222"/>
+      </g>
+      <g class="face f-happy">
+        <path d="M78 137 Q84 130 90 137" stroke="#222" stroke-width="3" fill="none"/>
+        <path d="M110 137 Q116 130 122 137" stroke="#222" stroke-width="3" fill="none"/>
+      </g>
+      <g class="face f-curious">
+        <circle cx="84" cy="136" r="5" fill="#222"/><circle cx="116" cy="136" r="4" fill="#222"/>
+        <path d="M108 124 L124 120" stroke="#eee" stroke-width="3"/>
+      </g>
+      <g class="face f-confused">
+        <circle cx="84" cy="137" r="4" fill="#222"/><circle cx="116" cy="135" r="4" fill="#222"/>
+        <path d="M76 126 L92 129" stroke="#eee" stroke-width="3"/><path d="M108 124 L124 128" stroke="#eee" stroke-width="3"/>
+      </g>
+      <g class="face f-sad">
+        <circle cx="84" cy="138" r="4" fill="#222"/><circle cx="116" cy="138" r="4" fill="#222"/>
+        <path d="M76 128 L92 124" stroke="#eee" stroke-width="3"/><path d="M108 124 L124 128" stroke="#eee" stroke-width="3"/>
+      </g>
+      <g class="face f-surprised">
+        <circle cx="84" cy="135" r="6" fill="#fff" stroke="#222" stroke-width="2"/><circle cx="84" cy="135" r="2.5" fill="#222"/>
+        <circle cx="116" cy="135" r="6" fill="#fff" stroke="#222" stroke-width="2"/><circle cx="116" cy="135" r="2.5" fill="#222"/>
+      </g>
+      <!-- beard -->
+      <path d="M58 148 Q100 250 142 148 Q125 165 100 160 Q75 165 58 148 Z" fill="#f4f4f4"/>
+      <ellipse cx="100" cy="150" rx="11" ry="9" fill="#e58a8a"/>
+      <!-- mouths per mood (shown in the beard) -->
+      <g class="mouth face f-idle"><path d="M90 168 Q100 172 110 168" stroke="#9a6a5a" stroke-width="3" fill="none"/></g>
+      <g class="mouth face f-happy"><path d="M86 166 Q100 180 114 166" stroke="#9a6a5a" stroke-width="3" fill="none"/></g>
+      <g class="mouth face f-curious"><path d="M92 169 Q102 166 110 170" stroke="#9a6a5a" stroke-width="3" fill="none"/></g>
+      <g class="mouth face f-confused"><path d="M88 170 Q95 165 100 170 Q105 175 112 168" stroke="#9a6a5a" stroke-width="3" fill="none"/></g>
+      <g class="mouth face f-sad"><path d="M88 174 Q100 164 112 174" stroke="#9a6a5a" stroke-width="3" fill="none"/></g>
+      <g class="mouth face f-surprised"><ellipse cx="100" cy="170" rx="6" ry="7" fill="#7a4a3a"/></g>
+      <ellipse id="talkMouth" cx="100" cy="168" rx="9" ry="6" fill="#7a4a3a"/>
+      <g id="dots"><circle cx="160" cy="70" r="5" fill="#c9d6f2"/><circle cx="175" cy="58" r="6" fill="#c9d6f2"/><circle cx="190" cy="44" r="7" fill="#c9d6f2"/></g>
+    </g>
+  </svg>
+</div>
+
+<div id="status" role="status" aria-live="polite">Laf is asleep. Tap Wake Laf.</div>
+
+<div id="log" aria-live="polite"></div>
+
+<div id="inputRow">
+  <label for="text" class="sr">Say something to Laf</label>
+  <input id="text" type="text" placeholder="Say something to Laf" autocomplete="off" disabled>
+  <button id="send" disabled>Send</button>
+</div>
+
+<div id="controls">
+  <button id="wake">Wake Laf</button>
+  <select id="modelPick" aria-label="Which brain">
+    <option value="small">Small brain: SmolLM2 360M (the narrator's)</option>
+    <option value="big">Bigger brain: SmolLM2 1.7B (about 1 GB download)</option>
+  </select>
+  <button id="voice" class="secondary" aria-pressed="true">Voice: on</button>
+  <button id="forget" class="secondary">Forget chat</button>
+  <button id="sleep" class="secondary" disabled>Put Laf to sleep</button>
+</div>
+
+<div id="stats"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------
+  // SECTION 1: SETTINGS
+  // The small brain is the same file the Echo narrator uses, so
+  // the phone already has it.
+  // ------------------------------------------------------------
+  var WLLAMA_BASE = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/';
+  var MODELS = {
+    small: { repo: 'unsloth/SmolLM2-360M-Instruct-GGUF', file: 'SmolLM2-360M-Instruct-Q4_K_M.gguf', name: 'SmolLM2 360M', approxMB: 270 },
+    big:   { repo: 'unsloth/SmolLM2-1.7B-Instruct-GGUF', file: 'SmolLM2-1.7B-Instruct-Q4_K_M.gguf', name: 'SmolLM2 1.7B', approxMB: 1060 }
+  };
+  var CONTEXT_SIZE = 2048;
+  var MAX_TOKENS = 80;
+  var TURNS_KEPT = 3;   // how many back-and-forths Laf remembers (in this tab only)
+
+  var PERSONA =
+    'You are Laf, a cheerful little garden gnome with a tall blue pointed hat and a long white beard. ' +
+    'You are the friendly mascot of LAF AI Studios, and you chat with one friend at a time. ' +
+    'Reply in one or two short, warm sentences, in plain words. You can be a little cheeky. ' +
+    'If someone asks what you are, say you are Laf, a small AI companion that lives on their phone and keeps their words private.';
+
+  var EXAMPLES = [
+    ['Hi Laf!', 'Well hello there, friend! Pull up a mushroom and tell me what is on your mind.'],
+    ['I had a rough day.', 'Oh, I am sorry to hear that. Want to tell me about it, or shall I just keep you company for a bit?']
+  ];
+
+  // ------------------------------------------------------------
+  // SECTION 2: PAGE PARTS AND STATE
+  // ------------------------------------------------------------
+  var el = function (id) { return document.getElementById(id); };
+  var ui = {
+    status: el('status'), log: el('log'), text: el('text'), send: el('send'),
+    wake: el('wake'), modelPick: el('modelPick'), voice: el('voice'),
+    forget: el('forget'), sleep: el('sleep'), stats: el('stats'), clip: el('clip')
+  };
+
+  var laf = {
+    engine: null,
+    state: 'asleep',        // asleep, loading, ready, thinking
+    modelKey: 'small',
+    history: [],            // [{role, content}] in this tab only, never saved
+    voiceOn: true,
+    clips: {},              // mood or state name -> file, from clips/clips.json
+    stats: { loadSeconds: null, firstWordSeconds: null, tokensPerSecond: null, replies: 0, threads: null, multi: null, cached: '' }
+  };
+
+  function setStatus(text) { ui.status.textContent = text; }
+
+  function addMessage(who, text) {
+    var div = document.createElement('div');
+    div.className = 'msg ' + who;
+    div.textContent = text;
+    ui.log.appendChild(div);
+    ui.log.scrollTop = ui.log.scrollHeight;
+    return div;
+  }
+
+  // ------------------------------------------------------------
+  // SECTION 3: LAF'S FACE (moods, states, optional clips)
+  // ------------------------------------------------------------
+  var MOODS = ['idle', 'happy', 'curious', 'confused', 'sad', 'surprised'];
+  var currentMood = 'idle';
+  var currentState = 'idle';
+
+  function showClipFor(name) {
+    var file = laf.clips[name];
+    if (!file) { ui.clip.style.display = 'none'; el('laf').style.display = ''; return; }
+    if (ui.clip.getAttribute('data-file') !== file) {
+      ui.clip.setAttribute('data-file', file);
+      ui.clip.src = 'clips/' + file;
+    }
+    ui.clip.style.display = 'block';
+    el('laf').style.display = 'none';
+    var playing = ui.clip.play();
+    if (playing && playing.catch) playing.catch(function () {});
+  }
+
+  function refreshFace() {
+    var cls = document.body.className.split(/\s+/).filter(function (c) {
+      return c && c.indexOf('mood-') !== 0 && c.indexOf('state-') !== 0;
+    });
+    cls.push('mood-' + currentMood, 'state-' + currentState);
+    document.body.className = cls.join(' ');
+    // A clip for "talking-happy" beats "talking", which beats "happy".
+    var tries = [currentState + '-' + currentMood, currentState, currentMood, 'idle'];
+    for (var i = 0; i < tries.length; i++) {
+      if (laf.clips[tries[i]]) { showClipFor(tries[i]); return; }
+    }
+    showClipFor('');
+  }
+
+  function setMood(mood) { currentMood = MOODS.indexOf(mood) >= 0 ? mood : 'idle'; refreshFace(); }
+  function setFaceState(state) { currentState = state; refreshFace(); }
+
+  // Reads the mood from words alone, on the phone. A stand-in for the
+  // Perception service until the camera part exists.
+  function guessMood(text) {
+    var t = String(text || '').toLowerCase();
+    if (/\b(wow|whoa|really\?|no way|amazing|incredible|surprise)/.test(t)) return 'surprised';
+    if (/\b(sorry|sad|rough|hard day|lonely|miss|tired|hurt|bad day|awful)/.test(t)) return 'sad';
+    if (/\b(confus|not sure|don'?t understand|hmm|puzzl|strange|odd)/.test(t)) return 'confused';
+    if (/\?\s*$|\b(wonder|curious|tell me|what|how|why)\b/.test(t)) return 'curious';
+    if (/\b(glad|great|happy|love|fun|wonderful|hello|hi|yay|thanks|thank you|delight|cheer)/.test(t) || /!/.test(t)) return 'happy';
+    return 'idle';
+  }
+
+  function loadClipList() {
+    fetch('clips/clips.json', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : {};
+    }).then(function (list) {
+      laf.clips = list && typeof list === 'object' ? list : {};
+      refreshFace();
+    }).catch(function () { laf.clips = {}; });
+  }
+
+  // ------------------------------------------------------------
+  // SECTION 4: SPEAKING (the phone's own voice)
+  // ------------------------------------------------------------
+  function pickVoice() {
+    if (!window.speechSynthesis) return null;
+    var voices = window.speechSynthesis.getVoices() || [];
+    var english = voices.filter(function (v) { return /^en/i.test(v.lang); });
+    var local = english.filter(function (v) { return v.localService; });
+    return local[0] || english[0] || null;
+  }
+
+  function speak(text, done) {
+    if (!laf.voiceOn || !window.speechSynthesis) { if (done) done(); return; }
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    var u = new SpeechSynthesisUtterance(text);
+    var v = pickVoice();
+    if (v) u.voice = v;
+    u.rate = 1.0; u.pitch = 0.9;
+    var finished = false;
+    var finish = function () { if (finished) return; finished = true; if (done) done(); };
+    u.onend = finish; u.onerror = finish;
+    // Some phones never fire onend; give up waiting after a while.
+    setTimeout(finish, 1500 + text.length * 90);
+    try { window.speechSynthesis.speak(u); } catch (e) { finish(); }
+  }
+
+  // ------------------------------------------------------------
+  // SECTION 5: WAKING THE MODEL
+  // ------------------------------------------------------------
+  function cannotRunReason() {
+    if (!/^https?:$/.test(location.protocol)) return 'Laf needs to be opened from its web address, not from a file.';
+    if (typeof WebAssembly !== 'object' || !navigator.storage || !navigator.storage.getDirectory) return 'This browser cannot run Laf. Chrome or Samsung Internet should work.';
+    return '';
+  }
+
+  function mb(bytes) { return Math.round(bytes / 1048576) + ' MB'; }
+
+  function describeCache(engine) {
+    if (!engine.cacheManager || !engine.cacheManager.list) return Promise.resolve('');
+    return engine.cacheManager.list().then(function (entries) {
+      if (!entries || !entries.length) return 'No models saved on this phone yet.';
+      return 'Saved on this phone: ' + entries.map(function (e) {
+        return e.name.replace(/^[0-9a-f]+_/, '') + ' (' + mb(e.size) + ')';
+      }).join(', ');
+    }).catch(function () { return ''; });
+  }
+
+  function wake() {
+    var problem = cannotRunReason();
+    if (problem) { setStatus(problem); return; }
+    if (laf.state === 'loading' || laf.state === 'ready' || laf.state === 'thinking') return;
+
+    laf.modelKey = ui.modelPick.value;
+    var model = MODELS[laf.modelKey];
+    if (laf.modelKey === 'big' && !window.confirm('The bigger brain is a one time download of about 1 GB, and it uses about 1.5 GB of memory while awake. Wifi is best. Go ahead?')) return;
+
+    laf.state = 'loading';
+    ui.wake.disabled = true; ui.modelPick.disabled = true; ui.sleep.disabled = false;
+    setFaceState('thinking');
+    setStatus('Waking Laf with ' + model.name + '...');
+    var started = performance.now();
+
+    var loadLibrary;
+    try {
+      loadLibrary = (new Function('url', 'return import(url);'))(WLLAMA_BASE + 'index.js');
+    } catch (e) { loadLibrary = Promise.reject(e); }
+
+    loadLibrary.then(function (lib) {
+      var engine = new lib.Wllama({
+        'single-thread/wllama.wasm': WLLAMA_BASE + 'single-thread/wllama.wasm',
+        'multi-thread/wllama.wasm': WLLAMA_BASE + 'multi-thread/wllama.wasm'
+      }, { suppressNativeLog: true, allowOffline: true });
+      laf.engine = engine;
+      return describeCache(engine).then(function (cacheText) {
+        laf.stats.cached = cacheText;
+        showStats();
+        return engine.loadModelFromHF(model.repo, model.file, {
+          n_ctx: CONTEXT_SIZE,
+          progressCallback: function (p) {
+            if (p && p.total && laf.state === 'loading') {
+              var pct = Math.floor(p.loaded / p.total * 100);
+              setStatus(pct >= 100 ? 'Model file ready. Loading it into memory...' : 'Downloading ' + model.name + ': ' + pct + ' percent');
+            }
+          }
+        });
+      });
+    }).then(function () {
+      if (laf.state !== 'loading') { release(); return; }
+      laf.state = 'ready';
+      laf.stats.loadSeconds = (performance.now() - started) / 1000;
+      try { laf.stats.threads = laf.engine.getNumThreads(); laf.stats.multi = laf.engine.isMultithread(); } catch (e) {}
+      showStats();
+      ui.text.disabled = false; ui.send.disabled = false;
+      setFaceState('idle'); setMood('happy');
+      setStatus('Laf is awake (' + model.name + '). Type something and tap Send.');
+      var hello = 'Hello! I am Laf. Everything we say stays right here on your phone.';
+      addMessage('laf', hello);
+      speakAsLaf(hello);
+      ui.text.focus();
+    }).catch(function (err) {
+      var msg = String((err && err.message) || err);
+      if (window.console) console.warn('Laf could not wake:', msg);
+      release();
+      laf.state = 'asleep';
+      ui.wake.disabled = false; ui.modelPick.disabled = false; ui.sleep.disabled = true;
+      setFaceState('idle'); setMood('sad');
+      setStatus('Laf could not wake up: ' + msg);
+      addMessage('note', 'Wake failed: ' + msg);
+    });
+  }
+
+  function release() {
+    var engine = laf.engine;
+    laf.engine = null;
+    if (engine && engine.exit) { try { var c = engine.exit(); if (c && c.catch) c.catch(function () {}); } catch (e) {} }
+  }
+
+  function sleep() {
+    if (laf.abort) { try { laf.abort.abort(); } catch (e) {} }
+    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+    release();
+    laf.state = 'asleep';
+    ui.text.disabled = true; ui.send.disabled = true;
+    ui.wake.disabled = false; ui.modelPick.disabled = false; ui.sleep.disabled = true;
+    setFaceState('idle'); setMood('idle');
+    setStatus('Laf is asleep, and the model is out of memory. Tap Wake Laf to bring him back.');
+  }
+
+  // ------------------------------------------------------------
+  // SECTION 6: CHATTING
+  // ------------------------------------------------------------
+  function buildMessages(userText) {
+    var msgs = [{ role: 'system', content: PERSONA }];
+    EXAMPLES.forEach(function (ex) {
+      msgs.push({ role: 'user', content: ex[0] });
+      msgs.push({ role: 'assistant', content: ex[1] });
+    });
+    laf.history.slice(-TURNS_KEPT * 2).forEach(function (m) { msgs.push(m); });
+    msgs.push({ role: 'user', content: userText });
+    return msgs;
+  }
+
+  // Keeps up to two clean sentences.
+  function cleanReply(raw) {
+    var t = String(raw || '').replace(/[\r\n]+/g, ' ').replace(/[*#_`]/g, '').replace(/^\s*laf\s*:\s*/i, '').trim();
+    var sentences = t.match(/[^.!?]+[.!?]+/g);
+    if (sentences && sentences.length) t = sentences.slice(0, 2).map(function (x) { return x.trim(); }).join(' ');
+    return t;
+  }
+
+  function speakAsLaf(text) {
+    setMood(guessMood(text));
+    setFaceState('talking');
+    speak(text, function () {
+      setFaceState('idle');
+      if (laf.state === 'ready') setStatus('Your turn.');
+    });
+  }
+
+  function send() {
+    var text = ui.text.value.trim();
+    if (!text || laf.state !== 'ready' || !laf.engine) return;
+    ui.text.value = '';
+    addMessage('you', text);
+    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+
+    laf.state = 'thinking';
+    ui.send.disabled = true;
+    setMood(guessMood(text));
+    setFaceState('thinking');
+    setStatus('Laf is thinking...');
+
+    var bubble = addMessage('laf', '...');
+    var started = performance.now();
+    var firstTokenAt = null;
+    var tokens = 0;
+    laf.abort = (typeof AbortController === 'function') ? new AbortController() : null;
+
+    var opts = {
+      nPredict: MAX_TOKENS,
+      useCache: true,
+      sampling: { temp: 0.7, top_k: 40, top_p: 0.9, penalty_repeat: 1.1 },
+      onNewToken: function (token, piece, currentText) {
+        tokens++;
+        if (firstTokenAt === null) firstTokenAt = performance.now();
+        bubble.textContent = currentText;
+        ui.log.scrollTop = ui.log.scrollHeight;
+      }
+    };
+    if (laf.abort) opts.abortSignal = laf.abort.signal;
+
+    var engineAtStart = laf.engine;
+    laf.engine.createChatCompletion(buildMessages(text), opts).then(function (raw) {
+      if (laf.engine !== engineAtStart) return;   // Laf was put to sleep meanwhile
+      var reply = cleanReply(raw) || 'Hmm, my thoughts got tangled in my beard. Could you say that another way?';
+      bubble.textContent = reply;
+      var end = performance.now();
+      laf.stats.replies++;
+      laf.stats.firstWordSeconds = firstTokenAt ? (firstTokenAt - started) / 1000 : null;
+      var genSeconds = firstTokenAt ? (end - firstTokenAt) / 1000 : 0;
+      laf.stats.tokensPerSecond = genSeconds > 0 ? tokens / genSeconds : null;
+      showStats();
+      laf.history.push({ role: 'user', content: text }, { role: 'assistant', content: reply });
+      laf.history = laf.history.slice(-TURNS_KEPT * 2);
+      laf.state = 'ready';
+      ui.send.disabled = false;
+      setStatus('Laf is talking...');
+      speakAsLaf(reply);
+    }).catch(function (err) {
+      var msg = String((err && err.message) || err);
+      bubble.textContent = '(Laf lost his train of thought.)';
+      addMessage('note', 'Reply failed: ' + msg);
+      // If the working memory filled up, empty it so the next try starts clean.
+      if (engineAtStart && engineAtStart.kvClear) { engineAtStart.kvClear().catch(function () {}); }
+      if (laf.engine === engineAtStart) {
+        laf.state = 'ready';
+        ui.send.disabled = false;
+        setFaceState('idle'); setMood('confused');
+        setStatus('Something went wrong. Try again, or tap Forget chat.');
+      }
+    }).then(function () { ui.text.focus(); });
+  }
+
+  function forget() {
+    laf.history = [];
+    ui.log.innerHTML = '';
+    if (laf.engine && laf.engine.kvClear) laf.engine.kvClear().catch(function () {});
+    setMood('idle');
+    addMessage('note', 'Chat forgotten. Nothing was ever saved.');
+  }
+
+  // ------------------------------------------------------------
+  // SECTION 7: SPEED REPORT (copy this back to Claude)
+  // ------------------------------------------------------------
+  function showStats() {
+    var s = laf.stats;
+    var lines = [];
+    if (s.cached) lines.push(s.cached);
+    if (s.loadSeconds !== null) lines.push('Wake time: ' + s.loadSeconds.toFixed(1) + ' s');
+    if (s.firstWordSeconds !== null) lines.push('Wait before first word: ' + s.firstWordSeconds.toFixed(1) + ' s');
+    if (s.tokensPerSecond !== null) lines.push('Speed: ' + s.tokensPerSecond.toFixed(1) + ' tokens per second');
+    if (s.threads !== null) lines.push('Threads: ' + s.threads + (s.multi ? ' (multi)' : ' (single)'));
+    if (navigator.deviceMemory) lines.push('Browser says memory: about ' + navigator.deviceMemory + ' GB');
+    if (s.replies) lines.push('Replies so far: ' + s.replies + ' with ' + MODELS[laf.modelKey].name);
+    ui.stats.textContent = lines.join('\n');
+  }
+
+  // ------------------------------------------------------------
+  // SECTION 8: BUTTONS
+  // ------------------------------------------------------------
+  ui.wake.addEventListener('click', wake);
+  ui.sleep.addEventListener('click', sleep);
+  ui.send.addEventListener('click', send);
+  ui.forget.addEventListener('click', forget);
+  ui.text.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+  ui.voice.addEventListener('click', function () {
+    laf.voiceOn = !laf.voiceOn;
+    ui.voice.textContent = 'Voice: ' + (laf.voiceOn ? 'on' : 'off');
+    ui.voice.setAttribute('aria-pressed', laf.voiceOn ? 'true' : 'false');
+    if (!laf.voiceOn) { try { window.speechSynthesis.cancel(); } catch (e) {} setFaceState('idle'); }
+  });
+  if (window.speechSynthesis && window.speechSynthesis.addEventListener) {
+    window.speechSynthesis.addEventListener('voiceschanged', function () {});
+  }
+
+  loadClipList();
+  refreshFace();
+  showStats();
+})();
+</script>
+</body>
+</html>

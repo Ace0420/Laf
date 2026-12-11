@@ -1,0 +1,34 @@
+# Laf
+
+Laf is the LAF AI Studios companion: a cheerful garden gnome with a tall blue
+hat and a long white beard who chats with you entirely on your own phone.
+
+## Laf test 1
+
+A first on-device test, made for a Samsung A53.
+
+- You type, and Laf answers from a small language model running in the browser
+  ([wllama](https://github.com/ngxson/wllama) with SmolLM2).
+- Laf's face changes with the mood of the chat, and the phone's own voice reads
+  his replies aloud.
+- A speed readout shows wake time, the wait before the first word, and tokens
+  per second.
+- An optional bigger brain, SmolLM2 1.7B (about 1 GB), is there for a speed test.
+
+### Privacy
+
+Nothing you type leaves the phone. The chat lives only in the open tab and is
+gone when you close it. The only downloads are the wllama engine (jsDelivr)
+and, if the phone does not already have it, the model file (Hugging Face, once).
+
+### Not in yet
+
+- Camera (Perception) and speech in. The browser's own speech recognition can
+  send audio to a server, so Laf waits for an on-device speech model.
+- Real Laf clips. The face is a drawn placeholder; see `clips/README.md`.
+
+### Running it
+
+It needs to be opened from a web address (GitHub Pages), not as a file. On the
+phone, open it in the same browser the Echo games are played in, so it reuses
+the narrator model already saved there.
