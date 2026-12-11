@@ -15,6 +15,17 @@ A first on-device test, made for a Samsung A53.
   per second.
 - An optional bigger brain, SmolLM2 1.7B (about 1 GB), is there for a speed test.
 
+### Speed
+
+- `coi-serviceworker.js` lets the browser use several phone cores at once
+  (GitHub Pages cannot send the headers this needs). The first visit reloads
+  once. Add `?boost=off` to the address to switch it off.
+- Laf reads his instructions once while waking, so the first message is quick.
+- Laf starts speaking as soon as his first sentence is written, and stops
+  thinking after two sentences.
+- Add `?threads=2` (or another number) to the address to try a different
+  number of cores.
+
 ### Privacy
 
 Nothing you type leaves the phone. The chat lives only in the open tab and is

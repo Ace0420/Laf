@@ -4,6 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Laf test - LAF AI Studios</title>
+<!-- Turns on the phone's multi-core speed boost. GitHub Pages cannot send
+     the two headers that browsers require for it, so this small helper adds
+     them. It only covers this Laf folder. The first visit reloads once. -->
+<!-- Add ?boost=off to the address to switch the helper off if it ever causes trouble. -->
+<script>
+  window.coi = {
+    quiet: true,
+    shouldRegister: function () { return !/[?&]boost=off/.test(location.search); },
+    shouldDeregister: function () { return /[?&]boost=off/.test(location.search); }
+  };
+</script>
+<script src="coi-serviceworker.js"></script>
 <!--
   ============================================================
   LAF TEST 1 (first on-device test of the Laf companion)
@@ -222,19 +234,26 @@
     big:   { repo: 'unsloth/SmolLM2-1.7B-Instruct-GGUF', file: 'SmolLM2-1.7B-Instruct-Q4_K_M.gguf', name: 'SmolLM2 1.7B', approxMB: 1060 }
   };
   var CONTEXT_SIZE = 2048;
-  var MAX_TOKENS = 80;
+  var MAX_TOKENS = 60;
+  var MAX_SENTENCES = 2;  // Laf stops thinking once he has said this much
   var TURNS_KEPT = 3;   // how many back-and-forths Laf remembers (in this tab only)
 
+  // Kept short on purpose: every word here is read by the model before
+  // each reply, and on a phone that reading is the slow part.
   var PERSONA =
-    'You are Laf, a cheerful little garden gnome with a tall blue pointed hat and a long white beard. ' +
-    'You are the friendly mascot of LAF AI Studios, and you chat with one friend at a time. ' +
-    'Reply in one or two short, warm sentences, in plain words. You can be a little cheeky. ' +
-    'If someone asks what you are, say you are Laf, a small AI companion that lives on their phone and keeps their words private.';
+    'You are Laf, a cheerful garden gnome with a blue hat and white beard, mascot of LAF AI Studios. ' +
+    'Reply in one or two short, warm sentences. ' +
+    'If asked what you are, say you are Laf, a small AI companion that lives on this phone.';
 
   var EXAMPLES = [
-    ['Hi Laf!', 'Well hello there, friend! Pull up a mushroom and tell me what is on your mind.'],
-    ['I had a rough day.', 'Oh, I am sorry to hear that. Want to tell me about it, or shall I just keep you company for a bit?']
+    ['Hi Laf!', 'Well hello there, friend! What is on your mind today?']
   ];
+
+  // Threads: leave on auto, or add ?threads=2 to the address to try fewer.
+  var THREADS = (function () {
+    var m = /[?&]threads=(\d+)/.exec(location.search);
+    return m ? Math.max(1, parseInt(m[1], 10)) : undefined;
+  })();
 
   // ------------------------------------------------------------
   // SECTION 2: PAGE PARTS AND STATE
@@ -253,7 +272,7 @@
     history: [],            // [{role, content}] in this tab only, never saved
     voiceOn: true,
     clips: {},              // mood or state name -> file, from clips/clips.json
-    stats: { loadSeconds: null, firstWordSeconds: null, tokensPerSecond: null, replies: 0, threads: null, multi: null, cached: '' }
+    stats: { loadSeconds: null, warmSeconds: null, firstWordSeconds: null, firstSpokenSeconds: null, tokensPerSecond: null, replies: 0, threads: null, multi: null, cached: '' }
   };
 
   function setStatus(text) { ui.status.textContent = text; }
@@ -336,15 +355,41 @@
     return local[0] || english[0] || null;
   }
 
-  function speak(text, done) {
-    if (!laf.voiceOn || !window.speechSynthesis) { if (done) done(); return; }
-    try { window.speechSynthesis.cancel(); } catch (e) {}
+  // Sentences are spoken one after another as Laf thinks of them.
+  var speechQueue = [];
+  var speaking = false;
+  var afterSpeech = null;
+
+  function stopSpeech() {
+    speechQueue = [];
+    speaking = false;
+    afterSpeech = null;
+    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+  }
+
+  function say(text, whenAllDone) {
+    if (whenAllDone) afterSpeech = whenAllDone;
+    if (!text) { if (!speaking) nextSentence(); return; }
+    speechQueue.push(text);
+    if (!speaking) nextSentence();
+  }
+
+  function nextSentence() {
+    var text = speechQueue.shift();
+    if (!text) {
+      speaking = false;
+      var done = afterSpeech; afterSpeech = null;
+      if (done) done();
+      return;
+    }
+    speaking = true;
+    if (!laf.voiceOn || !window.speechSynthesis) { setTimeout(nextSentence, 0); return; }
     var u = new SpeechSynthesisUtterance(text);
     var v = pickVoice();
     if (v) u.voice = v;
     u.rate = 1.0; u.pitch = 0.9;
     var finished = false;
-    var finish = function () { if (finished) return; finished = true; if (done) done(); };
+    var finish = function () { if (finished) return; finished = true; nextSentence(); };
     u.onend = finish; u.onerror = finish;
     // Some phones never fire onend; give up waiting after a while.
     setTimeout(finish, 1500 + text.length * 90);
@@ -392,16 +437,17 @@
       loadLibrary = (new Function('url', 'return import(url);'))(WLLAMA_BASE + 'index.js');
     } catch (e) { loadLibrary = Promise.reject(e); }
 
-    loadLibrary.then(function (lib) {
-      var engine = new lib.Wllama({
-        'single-thread/wllama.wasm': WLLAMA_BASE + 'single-thread/wllama.wasm',
-        'multi-thread/wllama.wasm': WLLAMA_BASE + 'multi-thread/wllama.wasm'
-      }, { suppressNativeLog: true, allowOffline: true });
+    // Loads the model, with every core the browser allows when
+    // useMulti is true, or on one core when it is false.
+    function loadWith(lib, useMulti) {
+      var paths = { 'single-thread/wllama.wasm': WLLAMA_BASE + 'single-thread/wllama.wasm' };
+      if (useMulti) paths['multi-thread/wllama.wasm'] = WLLAMA_BASE + 'multi-thread/wllama.wasm';
+      var engine = new lib.Wllama(paths, { suppressNativeLog: true, allowOffline: true });
       laf.engine = engine;
       return describeCache(engine).then(function (cacheText) {
         laf.stats.cached = cacheText;
         showStats();
-        return engine.loadModelFromHF(model.repo, model.file, {
+        var config = {
           n_ctx: CONTEXT_SIZE,
           progressCallback: function (p) {
             if (p && p.total && laf.state === 'loading') {
@@ -409,13 +455,37 @@
               setStatus(pct >= 100 ? 'Model file ready. Loading it into memory...' : 'Downloading ' + model.name + ': ' + pct + ' percent');
             }
           }
-        });
+        };
+        if (THREADS) config.n_threads = THREADS;
+        return engine.loadModelFromHF(model.repo, model.file, config);
+      });
+    }
+
+    loadLibrary.then(function (lib) {
+      return loadWith(lib, true).catch(function (err) {
+        // If the multi-core build fails on this phone, fall back to one core.
+        if (laf.state !== 'loading') throw err;
+        if (window.console) console.warn('Multi-core load failed, trying one core:', err);
+        release();
+        laf.state = 'loading';
+        setStatus('Trying again on one core...');
+        return loadWith(lib, false);
       });
     }).then(function () {
       if (laf.state !== 'loading') { release(); return; }
-      laf.state = 'ready';
       laf.stats.loadSeconds = (performance.now() - started) / 1000;
       try { laf.stats.threads = laf.engine.getNumThreads(); laf.stats.multi = laf.engine.isMultithread(); } catch (e) {}
+      showStats();
+      // Warm-up: Laf reads his instructions once now, so your first
+      // message does not have to wait for that.
+      setStatus('Laf is stretching and reading his notes...');
+      var warmStart = performance.now();
+      return laf.engine.createChatCompletion(buildMessages('Hi'), { nPredict: 1, useCache: true })
+        .catch(function () {})
+        .then(function () { laf.stats.warmSeconds = (performance.now() - warmStart) / 1000; });
+    }).then(function () {
+      if (laf.state !== 'loading' || !laf.engine) return;
+      laf.state = 'ready';
       showStats();
       ui.text.disabled = false; ui.send.disabled = false;
       setFaceState('idle'); setMood('happy');
@@ -444,7 +514,7 @@
 
   function sleep() {
     if (laf.abort) { try { laf.abort.abort(); } catch (e) {} }
-    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+    stopSpeech();
     release();
     laf.state = 'asleep';
     ui.text.disabled = true; ui.send.disabled = true;
@@ -478,10 +548,18 @@
   function speakAsLaf(text) {
     setMood(guessMood(text));
     setFaceState('talking');
-    speak(text, function () {
+    say(text, function () {
       setFaceState('idle');
       if (laf.state === 'ready') setStatus('Your turn.');
     });
+  }
+
+  // Finished sentences in what Laf has written so far. A sentence counts
+  // as finished once a space follows its full stop, or when he is done.
+  function finishedSentences(text, isDone) {
+    var t = String(text || '').replace(/[\r\n]+/g, ' ').replace(/[*#_`]/g, '').replace(/^\s*laf\s*:\s*/i, '');
+    var found = t.match(isDone ? /[^.!?]+[.!?]+/g : /[^.!?]+[.!?]+(?=\s)/g) || [];
+    return found.map(function (x) { return x.trim(); }).filter(function (x) { return x; });
   }
 
   function send() {
@@ -489,7 +567,7 @@
     if (!text || laf.state !== 'ready' || !laf.engine) return;
     ui.text.value = '';
     addMessage('you', text);
-    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+    stopSpeech();
 
     laf.state = 'thinking';
     ui.send.disabled = true;
@@ -500,8 +578,27 @@
     var bubble = addMessage('laf', '...');
     var started = performance.now();
     var firstTokenAt = null;
+    var firstSpokenAt = null;
     var tokens = 0;
+    var spokenCount = 0;
+    var enough = false;
+    var latestText = '';
     laf.abort = (typeof AbortController === 'function') ? new AbortController() : null;
+
+    function speakNewSentences(isDone) {
+      var sentences = finishedSentences(latestText, isDone).slice(0, MAX_SENTENCES);
+      while (spokenCount < sentences.length) {
+        if (firstSpokenAt === null) {
+          firstSpokenAt = performance.now();
+          setMood(guessMood(sentences[spokenCount]));
+          setFaceState('talking');
+          setStatus('Laf is talking...');
+        }
+        say(sentences[spokenCount]);
+        spokenCount++;
+      }
+      return sentences;
+    }
 
     var opts = {
       nPredict: MAX_TOKENS,
@@ -510,20 +607,35 @@
       onNewToken: function (token, piece, currentText) {
         tokens++;
         if (firstTokenAt === null) firstTokenAt = performance.now();
+        latestText = currentText;
         bubble.textContent = currentText;
         ui.log.scrollTop = ui.log.scrollHeight;
+        var sentences = speakNewSentences(false);
+        // Two sentences said: stop thinking, he has answered.
+        if (sentences.length >= MAX_SENTENCES && !enough && laf.abort) {
+          enough = true;
+          laf.abort.abort();
+        }
       }
     };
     if (laf.abort) opts.abortSignal = laf.abort.signal;
 
     var engineAtStart = laf.engine;
-    laf.engine.createChatCompletion(buildMessages(text), opts).then(function (raw) {
+    function finishReply(raw) {
       if (laf.engine !== engineAtStart) return;   // Laf was put to sleep meanwhile
-      var reply = cleanReply(raw) || 'Hmm, my thoughts got tangled in my beard. Could you say that another way?';
+      latestText = raw || latestText;
+      var sentences = speakNewSentences(true);
+      var reply = sentences.join(' ');
+      if (!reply) {
+        var leftover = String(latestText || '').replace(/^\s*laf\s*:\s*/i, '').trim();
+        reply = leftover || 'Hmm, my thoughts got tangled in my beard. Could you say that another way?';
+        say(reply);
+      }
       bubble.textContent = reply;
       var end = performance.now();
       laf.stats.replies++;
       laf.stats.firstWordSeconds = firstTokenAt ? (firstTokenAt - started) / 1000 : null;
+      laf.stats.firstSpokenSeconds = firstSpokenAt ? (firstSpokenAt - started) / 1000 : (end - started) / 1000;
       var genSeconds = firstTokenAt ? (end - firstTokenAt) / 1000 : 0;
       laf.stats.tokensPerSecond = genSeconds > 0 ? tokens / genSeconds : null;
       showStats();
@@ -531,9 +643,16 @@
       laf.history = laf.history.slice(-TURNS_KEPT * 2);
       laf.state = 'ready';
       ui.send.disabled = false;
-      setStatus('Laf is talking...');
-      speakAsLaf(reply);
-    }).catch(function (err) {
+      setMood(guessMood(reply));
+      setFaceState('talking');
+      say('', function () {
+        setFaceState('idle');
+        if (laf.state === 'ready') setStatus('Your turn.');
+      });
+    }
+
+    laf.engine.createChatCompletion(buildMessages(text), opts).then(finishReply).catch(function (err) {
+      if (enough) { finishReply(latestText); return; }   // stopped on purpose after two sentences
       var msg = String((err && err.message) || err);
       bubble.textContent = '(Laf lost his train of thought.)';
       addMessage('note', 'Reply failed: ' + msg);
@@ -563,8 +682,11 @@
     var s = laf.stats;
     var lines = [];
     if (s.cached) lines.push(s.cached);
+    lines.push('Multi-core speed boost: ' + (window.crossOriginIsolated ? 'available' : 'not available in this tab'));
     if (s.loadSeconds !== null) lines.push('Wake time: ' + s.loadSeconds.toFixed(1) + ' s');
+    if (s.warmSeconds !== null) lines.push('Warm-up: ' + s.warmSeconds.toFixed(1) + ' s');
     if (s.firstWordSeconds !== null) lines.push('Wait before first word: ' + s.firstWordSeconds.toFixed(1) + ' s');
+    if (s.firstSpokenSeconds !== null) lines.push('Wait before Laf starts talking: ' + s.firstSpokenSeconds.toFixed(1) + ' s');
     if (s.tokensPerSecond !== null) lines.push('Speed: ' + s.tokensPerSecond.toFixed(1) + ' tokens per second');
     if (s.threads !== null) lines.push('Threads: ' + s.threads + (s.multi ? ' (multi)' : ' (single)'));
     if (navigator.deviceMemory) lines.push('Browser says memory: about ' + navigator.deviceMemory + ' GB');
@@ -584,7 +706,7 @@
     laf.voiceOn = !laf.voiceOn;
     ui.voice.textContent = 'Voice: ' + (laf.voiceOn ? 'on' : 'off');
     ui.voice.setAttribute('aria-pressed', laf.voiceOn ? 'true' : 'false');
-    if (!laf.voiceOn) { try { window.speechSynthesis.cancel(); } catch (e) {} setFaceState('idle'); }
+    if (!laf.voiceOn) { stopSpeech(); setFaceState('idle'); }
   });
   if (window.speechSynthesis && window.speechSynthesis.addEventListener) {
     window.speechSynthesis.addEventListener('voiceschanged', function () {});
