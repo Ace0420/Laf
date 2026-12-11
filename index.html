@@ -215,6 +215,7 @@
   <button id="voice" class="secondary" aria-pressed="true">Voice: on</button>
   <button id="forget" class="secondary">Forget chat</button>
   <button id="sleep" class="secondary" disabled>Put Laf to sleep</button>
+  <button id="models" class="secondary">Saved models</button>
 </div>
 
 <div id="stats"></div>
@@ -262,7 +263,7 @@
   var ui = {
     status: el('status'), log: el('log'), text: el('text'), send: el('send'),
     wake: el('wake'), modelPick: el('modelPick'), voice: el('voice'),
-    forget: el('forget'), sleep: el('sleep'), stats: el('stats'), clip: el('clip')
+    forget: el('forget'), sleep: el('sleep'), models: el('models'), stats: el('stats'), clip: el('clip')
   };
 
   var laf = {
@@ -676,6 +677,49 @@
   }
 
   // ------------------------------------------------------------
+  // SECTION 6B: SAVED MODELS
+  // Lists the model files saved on this phone for the ace0420.github.io
+  // games, and removes one if you say so. Only model files are touched:
+  // saved games and settings stay as they are.
+  // ------------------------------------------------------------
+  function manageModels() {
+    if (cannotRunReason()) { setStatus(cannotRunReason()); return; }
+    ui.models.disabled = true;
+    var loadLibrary;
+    try {
+      loadLibrary = (new Function('url', 'return import(url);'))(WLLAMA_BASE + 'index.js');
+    } catch (e) { loadLibrary = Promise.reject(e); }
+    loadLibrary.then(function (lib) {
+      var engine = laf.engine || new lib.Wllama({ 'single-thread/wllama.wasm': WLLAMA_BASE + 'single-thread/wllama.wasm' }, { suppressNativeLog: true });
+      var cache = engine.cacheManager;
+      return cache.list().then(function (entries) {
+        if (!entries || !entries.length) { addMessage('note', 'No model files are saved on this phone.'); return; }
+        var total = 0;
+        entries.forEach(function (e) { total += e.size; });
+        addMessage('note', 'Saved model files: ' + entries.map(function (e) {
+          return e.name.replace(/^[0-9a-f]+_/, '') + ' (' + mb(e.size) + ')';
+        }).join(', ') + '. Total ' + mb(total) + '.');
+        // Ask about each file in turn, one at a time.
+        var chain = Promise.resolve();
+        entries.forEach(function (e) {
+          chain = chain.then(function () {
+            var shortName = e.name.replace(/^[0-9a-f]+_/, '');
+            var ok = window.confirm('Remove ' + shortName + ' (' + mb(e.size) + ') from this phone?\n\n' +
+              'This frees storage space, not memory. Any game or Laf that uses it will download it again next time.');
+            if (!ok) return;
+            return cache.delete(e.name).then(function () {
+              addMessage('note', 'Removed ' + shortName + '.');
+            });
+          });
+        });
+        return chain;
+      });
+    }).catch(function (err) {
+      addMessage('note', 'Could not check saved models: ' + String((err && err.message) || err));
+    }).then(function () { ui.models.disabled = false; });
+  }
+
+  // ------------------------------------------------------------
   // SECTION 7: SPEED REPORT (copy this back to Claude)
   // ------------------------------------------------------------
   function showStats() {
@@ -701,6 +745,7 @@
   ui.sleep.addEventListener('click', sleep);
   ui.send.addEventListener('click', send);
   ui.forget.addEventListener('click', forget);
+  ui.models.addEventListener('click', manageModels);
   ui.text.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); send(); } });
   ui.voice.addEventListener('click', function () {
     laf.voiceOn = !laf.voiceOn;
