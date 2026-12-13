@@ -4,5 +4,11 @@
   "talking": "talking.mp4",
   "idle-happy": "idle-happy.mp4",
   "talking-happy": "talking-happy.mp4",
-  "talking-curious": "talking-curious.mp4"
+  "talking-curious": "talking-curious.mp4",
+  "idle-curious": "idle-curious.mp4",
+  "idle-sad": "idle-sad.mp4",
+  "talking-sad": "talking-sad.mp4",
+  "talking-surprised": "talking-surprised.mp4",
+  "idle-confused": "idle-confused.mp4",
+  "talking-confused": "talking-confused.mp4"
 }
