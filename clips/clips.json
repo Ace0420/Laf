@@ -1,1 +1,8 @@
-{}
+{
+  "idle": "idle.mp4",
+  "thinking": "thinking.mp4",
+  "talking": "talking.mp4",
+  "idle-happy": "idle-happy.mp4",
+  "talking-happy": "talking-happy.mp4",
+  "talking-curious": "talking-curious.mp4"
+}
