@@ -13,8 +13,11 @@ A first on-device test, made for a Samsung A53.
   his replies aloud.
 - A speed readout shows wake time, the wait before the first word, and tokens
   per second.
-- Qwen3 1.7B is the same model the Echo narrator uses, so it downloads once
-  for both. The old small brain (SmolLM2 360M, 270 MB) is still in the list as
+- Laf's own brain (the default) is Qwen3 1.7B trained to talk like Laf: short,
+  warm, honest about being an AI. It is a separate file from the Echo
+  narrator's, hosted at huggingface.co/Asa-Hartz-Games/Laf-Qwen3-1.7B-GGUF.
+- Plain Qwen3 1.7B is still in the list. It is the same model the Echo
+  narrator uses, so it downloads once for both. The old small brain (SmolLM2 360M, 270 MB) is still in the list as
   a faster, simpler fallback.
 
 ### Speed

@@ -214,7 +214,8 @@
 <div id="controls">
   <button id="wake">Wake Laf</button>
   <select id="modelPick" aria-label="Which brain">
-    <option value="qwen" selected>Brain: Qwen3 1.7B (the narrator's, about 1.1 GB)</option>
+    <option value="laf" selected>Brain: Laf's own (trained Qwen3 1.7B, about 1.1 GB)</option>
+    <option value="qwen">Brain: Qwen3 1.7B (the narrator's, about 1.1 GB)</option>
     <option value="small">Old small brain: SmolLM2 360M (270 MB, faster but simpler)</option>
   </select>
   <button id="voice" class="secondary" aria-pressed="true">Voice: on</button>
@@ -241,7 +242,10 @@
     small: { repo: 'unsloth/SmolLM2-360M-Instruct-GGUF', file: 'SmolLM2-360M-Instruct-Q4_K_M.gguf', name: 'SmolLM2 360M', approxMB: 270 },
     // Qwen3 can "think out loud" before answering. noThink skips that, so
     // he answers straight away like the others.
-    qwen:  { repo: 'unsloth/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf', name: 'Qwen3 1.7B', approxMB: 1060, noThink: true }
+    qwen:  { repo: 'unsloth/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf', name: 'Qwen3 1.7B', approxMB: 1060, noThink: true },
+    // Laf's own brain: the same Qwen3 1.7B, trained to talk like Laf.
+    // A separate file, so the Echo narrator keeps the stock one.
+    laf:   { repo: 'Asa-Hartz-Games/Laf-Qwen3-1.7B-GGUF', file: 'Laf-Qwen3-1.7B-Q4_K_M.gguf', name: "Laf's own brain", approxMB: 1060, noThink: true, own: true }
   };
   var CONTEXT_SIZE = 2048;
   var MAX_TOKENS = 60;
@@ -500,7 +504,7 @@
 
     laf.modelKey = ui.modelPick.value;
     var model = MODELS[laf.modelKey];
-    if (model.approxMB > 500 && !alreadyDownloaded(model) && !window.confirm(model.name + ' is a one time download of about 1.1 GB, and it uses about 1.5 GB of memory while awake. The Echo narrator uses the same file, so it downloads once for both. Wifi is best. Go ahead?')) return;
+    if (model.approxMB > 500 && !alreadyDownloaded(model) && !window.confirm(model.name + ' is a one time download of about 1.1 GB, and it uses about 1.5 GB of memory while awake. ' + (model.own ? 'It is a separate file from the Echo narrator\'s, so the games are not changed. ' : 'The Echo narrator uses the same file, so it downloads once for both. ') + 'Wifi is best. Go ahead?')) return;
 
     laf.state = 'loading';
     ui.wake.disabled = true; ui.modelPick.disabled = true; ui.sleep.disabled = false;
