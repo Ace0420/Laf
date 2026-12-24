@@ -243,9 +243,9 @@
     // Qwen3 can "think out loud" before answering. noThink skips that, so
     // he answers straight away like the others.
     qwen:  { repo: 'unsloth/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf', name: 'Qwen3 1.7B', approxMB: 1060, noThink: true },
-    // Laf's own brain: the same Qwen3 1.7B, trained to talk like Laf.
-    // A separate file, so the Echo narrator keeps the stock one.
-    laf:   { repo: 'Asa-Hartz-Games/Laf-Qwen3-1.7B-GGUF', file: 'Laf-Qwen3-1.7B-Q4_K_M.gguf', name: "Laf's own brain", approxMB: 1060, noThink: true, own: true }
+    // Laf's own brain: Qwen3 1.7B trained to talk like Laf and, in the same
+    // file, to be the Echo Dungeon Master. One download for Laf and the Echo games.
+    laf:   { repo: 'Asa-Hartz-Games/Echo-Qwen3-1.7B-GGUF', file: 'Echo-Qwen3-1.7B-Q4_K_M.gguf', name: "Laf's own brain", approxMB: 1060, noThink: true, own: true }
   };
   var CONTEXT_SIZE = 2048;
   var MAX_TOKENS = 60;

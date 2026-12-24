@@ -14,8 +14,10 @@ A first on-device test, made for a Samsung A53.
 - A speed readout shows wake time, the wait before the first word, and tokens
   per second.
 - Laf's own brain (the default) is Qwen3 1.7B trained to talk like Laf: short,
-  warm, honest about being an AI. It is a separate file from the Echo
-  narrator's, hosted at huggingface.co/Asa-Hartz-Games/Laf-Qwen3-1.7B-GGUF.
+  warm, honest about being an AI. The same file is also trained to be the
+  Echo Dungeon Master, so Laf and the Echo games can share one download. It is
+  hosted at huggingface.co/Asa-Hartz-Games/Echo-Qwen3-1.7B-GGUF. The older
+  Laf-only file is still at huggingface.co/Asa-Hartz-Games/Laf-Qwen3-1.7B-GGUF.
 - Plain Qwen3 1.7B is still in the list. It is the same model the Echo
   narrator uses, so it downloads once for both. The old small brain (SmolLM2 360M, 270 MB) is still in the list as
   a faster, simpler fallback.
