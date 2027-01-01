@@ -16,11 +16,13 @@ J={
          " holding the vintage silver microphone close, as if singing to a crowd in front of him."
          " Change the background to a 1950s supper club stage at night with a blue spotlight on him, soft haze, dark velvet curtains,"
          " and small round tables with candles in the shadows. No text, letters or signs anywhere."+KEEP1),
+
 "close":"Change the camera to a close-up of his face and the vintage silver microphone, seen slightly from his left, as he sings a long soulful note with his eyes half closed, blue spotlight on his face."+KEEP2,
 "side":"Change the camera to a side view of him in profile, facing right, singing into the vintage silver microphone toward the audience, blue spotlight behind him."+KEEP2,
 "low":"Change the camera to a low angle from the stage floor looking up at him, with the red toadstool and the blue spotlight above, as he sings out to the crowd."+KEEP2,
 "wide":"Change the camera to a wide shot from the back of the candlelit supper club, with dark silhouettes of the audience at small round tables in front, and him small on the stage under the red toadstool in a blue spotlight, singing."+KEEP2,
 }
+J["front2"]="Keep the giant red and white spotted toadstool above him, filling the top of the picture, as in the original. "+J["front"]
 pq=PipelineQuantizationConfig(quant_backend="bitsandbytes_4bit",quant_kwargs={"load_in_4bit":True,"bnb_4bit_quant_type":"nf4","bnb_4bit_compute_dtype":torch.bfloat16},components_to_quantize=["transformer"])
 t=time.time()
 p=QwenImageEditPlusPipeline.from_pretrained("Qwen/Qwen-Image-Edit-2511",torch_dtype=torch.bfloat16,quantization_config=pq).to("cuda")
